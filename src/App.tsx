@@ -16,8 +16,11 @@ export default function App() {
       <Header currentPage={currentPage} onNavigate={setCurrentPage} />
       <main className="flex-1">
         {currentPage === 'about' && <LandingPage onNavigate={setCurrentPage} />}
-        {currentPage === 'identify' && <IdentifyPlantPage />}
-        {currentPage === 'dashboard' && <DashboardPage />}
+        {currentPage === 'identify' && <IdentifyPlantPage onNavigate={setCurrentPage} />}
+        {currentPage === 'dashboard' && (
+          <DashboardPage key={Date.now()} />
+        )}
+
       </main>
       {currentPage === 'dashboard' ? <SlimFooter /> : <Footer />}
     </div>

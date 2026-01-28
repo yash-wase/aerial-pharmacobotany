@@ -2,7 +2,11 @@ import { useState } from 'react';
 import { Upload, Leaf } from 'lucide-react';
 import logo from 'figma:asset/567103ff90fdfdabc60c023f8f25787bcecb18a1.png';
 
-export function IdentifyPlantPage() {
+interface IdentifyPlantPageProps {
+  onNavigate: (page: 'about' | 'identify' | 'dashboard') => void;
+}
+
+export function IdentifyPlantPage({ onNavigate }: IdentifyPlantPageProps) {
   const [dragActive, setDragActive] = useState(false);
   const [uploadedImage, setUploadedImage] = useState<string | null>(null);
   const [plantName, setPlantName] = useState('');
@@ -41,10 +45,59 @@ export function IdentifyPlantPage() {
     };
     reader.readAsDataURL(file);
   };
+  const handleRunIdentification = async () => {
+    try {
+      // 1. Prepare form data
+      const formData = new FormData();
 
-  const handleRunIdentification = () => {
-    // In a real app, this would trigger the identification process
-    alert('Identification process would start here. This would navigate to the dashboard with results.');
+      if (uploadedImage) {
+        const blob = await fetch(uploadedImage).then(res => res.blob());
+        formData.append('image', blob, 'plant.jpg');
+      }
+
+      if (plantName) {
+        formData.append('name', plantName);
+      }
+
+      // 2. Call backend API
+      const response = await fetch('http://localhost:4000/api/identify-plant', {
+        method: 'POST',
+        body: formData
+      });
+
+      if (!response.ok) {
+        throw new Error('Identification failed');
+      }
+
+      const data = await response.json();
+
+      // 3. Store REAL data for dashboard
+      sessionStorage.setItem(
+        'plantData',
+        JSON.stringify(data)
+      );
+
+      // Store uploaded image if available (for dashboard display)
+      if (uploadedImage) {
+        console.log('Storing plant image in sessionStorage');
+        sessionStorage.setItem('plantImage', uploadedImage);
+      } else {
+        // Clear previous image if only plant name was used
+        console.log('Clearing plant image from sessionStorage');
+        sessionStorage.removeItem('plantImage');
+      }
+
+      // Verify it was stored
+      const storedCheck = sessionStorage.getItem('plantImage');
+      console.log('Image storage verification:', storedCheck ? 'SUCCESS' : 'FAILED');
+
+      // 4. Navigate
+      onNavigate('dashboard');
+
+    } catch (err) {
+      console.error(err);
+      alert('Plant identification failed');
+    }
   };
 
   return (

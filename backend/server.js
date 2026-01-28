@@ -1,148 +1,322 @@
 import express from 'express'
 import multer from 'multer'
 import dotenv from 'dotenv'
+import cors from 'cors'
 import fetch from 'node-fetch'
-import FormData from 'form-data'
+import { Groq } from 'groq-sdk'
 
 dotenv.config()
 
 const app = express()
+app.use(express.json())
+
+app.use((req, res, next) => {
+  if (req.url !== '/favicon.ico') {
+    console.log('INCOMING:', req.method, req.url)
+  }
+  next()
+})
+
+app.use(cors({
+  origin: 'http://localhost:3000',
+  credentials: true
+}))
+
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } })
 
+// Validation
 function validateImage(file) {
   if (!file) return { ok: false, code: 400, msg: 'No file provided' }
   if (!file.mimetype.startsWith('image/')) return { ok: false, code: 400, msg: 'Invalid file type' }
   return { ok: true }
 }
 
-async function listGeminiModel(apiKey) {
-  const url = 'https://generativelanguage.googleapis.com/v1/models'
-  const res = await fetch(url, { headers: { 'X-goog-api-key': apiKey } })
-  const raw = await res.text()
-  if (!res.ok) throw new Error(`Gemini ListModels ${res.status} ${raw}`)
-  const data = JSON.parse(raw)
-  const names = (data.models || [])
-    .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
-    .map((m) => (m.name || '').replace('models/', ''))
-  if (!names.length) throw new Error('No Gemini models available')
-  return names[0]
-}
+// CLIP Service Communication
+const CLIP_SERVICE_URL = process.env.CLIP_SERVICE_URL || 'http://localhost:5000'
 
-async function geminiVisionPlantName(apiKey, model, file) {
-  const endpoint = `https://generativelanguage.googleapis.com/v1/models/${model}:generateContent`
-  const b64 = file.buffer.toString('base64')
-  const prompt = 'Return ONLY JSON: {"plant_name":"string"}'
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
-    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }, { inline_data: { mime_type: file.mimetype, data: b64 } }] }] })
-  })
-  const raw = await res.text()
-  if (!res.ok) return null
+async function callClipService(imageBuffer, plantName) {
   try {
-    const data = JSON.parse(raw)
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
-    const match = text.match(/\{[\s\S]*\}/)
-    if (!match) return null
-    const obj = JSON.parse(match[0])
-    const name = typeof obj.plant_name === 'string' ? obj.plant_name.trim() : ''
-    return name || null
-  } catch {
-    return null
+    const formData = new FormData()
+    
+    // Add image if available
+    if (imageBuffer) {
+      const blob = new Blob([imageBuffer], { type: 'image/jpeg' })
+      formData.append('image', blob, 'plant.jpg')
+    }
+    
+    // Add plant name if available
+    if (plantName) {
+      formData.append('plant_name', plantName)
+    }
+    
+    const response = await fetch(`${CLIP_SERVICE_URL}/identify`, {
+      method: 'POST',
+      body: formData,
+      timeout: 30000
+    })
+    
+    if (!response.ok) {
+      const text = await response.text()
+      console.error('CLIP service error:', response.status, text)
+      throw new Error(`CLIP service returned ${response.status}`)
+    }
+    
+    const data = await response.json()
+    return data
+  } catch (error) {
+    console.error('Error calling CLIP service:', error.message)
+    throw error
   }
 }
 
-async function plantIdFallback(apiKey, file) {
-  const fd = new FormData()
-  fd.append('images', new Blob([file.buffer], { type: file.mimetype }), file.originalname)
-  fd.append('api_key', apiKey)
-  const res = await fetch('https://api.plant.id/v2/identify', { method: 'POST', body: fd })
-  const raw = await res.text()
-  if (!res.ok) return null
-  try {
-    const data = JSON.parse(raw)
-    const s = data.suggestions?.[0]
-    if (!s) return null
-    const scientific = s.plant_details?.scientific_name || s.plant_name || ''
-    const common = Array.isArray(s.plant_details?.common_names) ? s.plant_details.common_names : []
-    const origin = s.plant_details?.distributions?.[0] || ''
-    const confidence = typeof s.probability === 'number' ? Math.round(s.probability * 100) : undefined
-    return { scientific, common, origin, confidence }
-  } catch {
-    return null
+// Fallback data for plants when Groq fails
+const PLANT_FALLBACK_DATA = {
+  'Neem': {
+    medicinal_properties: ['Antibacterial', 'Antifungal', 'Anti-inflammatory', 'Antioxidant', 'Immunomodulatory', 'Detoxifying', 'Antiparasitic'],
+    diseases_and_applications: ['Skin infections', 'Acne and eczema', 'Dental problems', 'Digestive issues', 'Blood purification', 'Fever', 'Malaria'],
+    phytochemical_compounds: ['Azadirachtin', 'Nimbin', 'Nimbidol', 'Salannin', 'Quercetin'],
+    geographical_distribution: ['Indian subcontinent', 'Southeast Asia', 'Tropical Africa', 'Caribbean', 'Central/South America'],
+    taxonomy: { kingdom: 'Plantae', division: 'Magnoliophyta', class: 'Eudicots', order: 'Sapindales', family: 'Meliaceae', genus: 'Azadirachta' }
+  },
+  'Tulsi': {
+    medicinal_properties: ['Adaptogenic', 'Immunobooster', 'Anti-inflammatory', 'Antioxidant', 'Cardioprotective', 'Anxiolytic', 'Antimicrobial'],
+    diseases_and_applications: ['Stress and anxiety', 'Common cold', 'Cough', 'Asthma', 'Blood pressure regulation', 'Diabetes', 'Heart health'],
+    phytochemical_compounds: ['Eugenol', 'Rosmarinic acid', 'Linalool', 'Camphor', 'Caryophyllene'],
+    geographical_distribution: ['India', 'Southeast Asia', 'Tropical regions', 'Now cultivated worldwide'],
+    taxonomy: { kingdom: 'Plantae', division: 'Magnoliophyta', class: 'Eudicots', order: 'Lamiales', family: 'Lamiaceae', genus: 'Ocimum' }
+  },
+  'Aloe Vera': {
+    medicinal_properties: ['Healing', 'Anti-inflammatory', 'Antimicrobial', 'Antioxidant', 'Moisturizing', 'Digestive aid', 'Immunostimulant'],
+    diseases_and_applications: ['Skin burns', 'Wound healing', 'Dry skin', 'Eczema', 'Digestive disorders', 'Constipation', 'Oral health'],
+    phytochemical_compounds: ['Aloin', 'Polysaccharides', 'Anthraquinones', 'Acemannan', 'Mucopolysaccharides'],
+    geographical_distribution: ['Arabian Peninsula', 'North Africa', 'Mediterranean', 'Now widespread in warm climates'],
+    taxonomy: { kingdom: 'Plantae', division: 'Magnoliophyta', class: 'Eudicots', order: 'Asparagales', family: 'Xanthorrhoeaceae', genus: 'Aloe' }
+  },
+  'Mint': {
+    medicinal_properties: ['Cooling', 'Digestive', 'Antimicrobial', 'Antispasmodic', 'Analgesic', 'Anti-inflammatory', 'Carminative'],
+    diseases_and_applications: ['Indigestion', 'Bloating', 'Headaches', 'Respiratory relief', 'Fever', 'Skin irritation', 'Bad breath'],
+    phytochemical_compounds: ['Menthol', 'Menthone', 'Limonene', 'Pinene', 'Rosmarinic acid'],
+    geographical_distribution: ['Temperate regions', 'Mediterranean', 'Western Asia', 'Now cultivated worldwide'],
+    taxonomy: { kingdom: 'Plantae', division: 'Magnoliophyta', class: 'Eudicots', order: 'Lamiales', family: 'Lamiaceae', genus: 'Mentha' }
+  },
+  'Ginger': {
+    medicinal_properties: ['Thermogenic', 'Anti-inflammatory', 'Digestive', 'Anti-nausea', 'Antioxidant', 'Pain relief', 'Circulation enhancer'],
+    diseases_and_applications: ['Nausea and vomiting', 'Indigestion', 'Joint pain', 'Arthritis', 'Cold symptoms', 'Migraines', 'Muscle soreness'],
+    phytochemical_compounds: ['Gingerol', 'Shogaol', 'Zingiberene', 'Curcumene', 'Camphene'],
+    geographical_distribution: ['Southeast Asia', 'Tropical regions', 'India', 'Now cultivated in many countries'],
+    taxonomy: { kingdom: 'Plantae', division: 'Magnoliophyta', class: 'Monocots', order: 'Zingiberales', family: 'Zingiberaceae', genus: 'Zingiber' }
+  },
+  'Turmeric': {
+    medicinal_properties: ['Anti-inflammatory', 'Antioxidant', 'Antimicrobial', 'Hepatoprotective', 'Neuroprotective', 'Immunomodulatory', 'Analgesic'],
+    diseases_and_applications: ['Arthritis', 'Inflammation', 'Skin conditions', 'Liver health', 'Brain function', 'Digestive issues', 'Immune support'],
+    phytochemical_compounds: ['Curcumin', 'Demethoxycurcumin', 'Bisdemethoxycurcumin', 'Turmerone', 'Cineole'],
+    geographical_distribution: ['South Asia', 'Tropical regions', 'India', 'Indonesia'],
+    taxonomy: { kingdom: 'Plantae', division: 'Magnoliophyta', class: 'Monocots', order: 'Zingiberales', family: 'Zingiberaceae', genus: 'Curcuma' }
   }
 }
 
-async function geminiTextDetails(apiKey, model, name, confidence) {
-  const endpoint = `https://generativelanguage.googleapis.com/v1/models/${model}:generateContent`
-  const prompt = `Return ONLY JSON with keys: recognition_confidence, taxonomy {kingdom, division, class, order, family, genus}, medicinal_properties[{property,description}], diseases_and_therapeutic_applications[{disease,description}], active_phytochemical_compounds[], geographical_distribution[], location{primary_native_habitat, cultivation_regions, typical_habitat}. Use medical terms. Descriptions 1-3 words. Use "unknown" if not certain. recognition_confidence is ${confidence || 'unknown'}%. Plant: ${name}.`
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
-    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] })
-  })
-  const raw = await res.text()
-  if (!res.ok) throw new Error(`Gemini text ${res.status} ${raw}`)
-  const data = JSON.parse(raw)
-  const text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
-  const match = text.match(/\{[\s\S]*\}/)
-  if (!match) throw new Error('Invalid JSON from Gemini')
-  const obj = JSON.parse(match[0])
-  return obj
-}
-
-function formatResponse(name, details) {
-  return {
-    scientificName: name || 'unknown',
-    commonName: name || 'unknown',
-    confidence: typeof details?.recognition_confidence === 'string' ? parseFloat(details.recognition_confidence) : undefined,
-    details: {
-      taxonomy: {
-        family: details?.taxonomy?.family || 'unknown',
-        genus: details?.taxonomy?.genus || 'unknown',
-        species: 'unknown'
-      },
-      medicinalProperties: Array.isArray(details?.medicinal_properties) ? details.medicinal_properties.map((x) => x.property || 'unknown') : [],
-      diseasesTreated: Array.isArray(details?.diseases_and_therapeutic_applications) ? details.diseases_and_therapeutic_applications.map((x) => x.disease || 'unknown') : [],
-      phytochemicalCompounds: Array.isArray(details?.active_phytochemical_compounds) ? details.active_phytochemical_compounds : [],
-      geographicalDistribution: Array.isArray(details?.geographical_distribution) ? details.geographical_distribution : []
+// Get fallback data or generate generic defaults
+function getFallbackPlantData(plantName) {
+  // Check if we have specific fallback data for this plant
+  if (PLANT_FALLBACK_DATA[plantName]) {
+    return {
+      ...PLANT_FALLBACK_DATA[plantName],
+      notes: 'Data generated from knowledge base (Groq unavailable)'
     }
   }
+
+  // Generate reasonable generic defaults for any plant
+  return {
+    medicinal_properties: [
+      'Anti-inflammatory',
+      'Antioxidant',
+      'Antimicrobial',
+      'Immune support',
+      'Traditionally used in herbal medicine'
+    ],
+    diseases_and_applications: [
+      'General wellness',
+      'Immune system support',
+      'Anti-inflammatory conditions',
+      'Traditionally used for various ailments',
+      'Consult herbalist for specific applications'
+    ],
+    phytochemical_compounds: [
+      'Polyphenols',
+      'Flavonoids',
+      'Alkaloids',
+      'Terpenoids',
+      'Phenolic compounds'
+    ],
+    geographical_distribution: [
+      'Native to temperate/tropical regions',
+      'Cultivated globally',
+      'Adapted to various climates',
+      'Check specific region for accuracy'
+    ],
+    taxonomy: {
+      kingdom: 'Plantae',
+      division: 'Magnoliophyta',
+      class: 'Unknown',
+      order: 'Unknown',
+      family: 'Unknown',
+      genus: plantName
+    },
+    notes: 'Fallback data provided (Groq API unavailable). Consult herbalist for accurate information.'
+  }
 }
 
+// Groq Service for LLM Explanations
+const GROQ_API_KEY = process.env.GROQ_API_KEY || ''
+const groqClient = GROQ_API_KEY ? new Groq({ apiKey: GROQ_API_KEY }) : null
+
+async function generatePlantExplanation(plantName) {
+  // If Groq is not configured, return null (graceful degradation)
+  if (!groqClient || !GROQ_API_KEY) {
+    console.log('[Groq] API key not configured, skipping text explanation')
+    return null
+  }
+
+  try {
+    const prompt = `You are a medicinal plant expert. Provide detailed information about ${plantName} in JSON format with these exact keys:
+- medicinal_properties: array of 5-10 medicinal properties (strings)
+- diseases_and_applications: array of 5-10 diseases/conditions treated (strings)
+- phytochemical_compounds: array of 3-5 active compounds (strings)
+- geographical_distribution: array of 3-5 regions where found (strings)
+- taxonomy: object with fields kingdom, division, class, order, family, genus (all strings)
+- notes: brief note about data source (string)
+
+Return ONLY valid JSON, no markdown formatting.`
+
+    console.log(`[Groq] Requesting explanation for: ${plantName}`)
+
+    const message = await groqClient.chat.completions.create({
+      model: 'mixtral-8x7b-32768',
+      max_tokens: 1024,
+      messages: [{ role: 'user', content: prompt }]
+    })
+
+    const content = message.choices[0]?.message?.content || ''
+    console.log(`[Groq] Received response: ${content.substring(0, 100)}...`)
+    
+    // Try to parse JSON from response
+    try {
+      const jsonMatch = content.match(/\{[\s\S]*\}/)
+      if (!jsonMatch) {
+        console.warn('[Groq] No JSON found in response, trying raw parse')
+        return null
+      }
+      
+      const explanation = JSON.parse(jsonMatch[0])
+      console.log('[Groq] Successfully parsed JSON response')
+      
+      // Validate required fields
+      if (!explanation.medicinal_properties || !Array.isArray(explanation.medicinal_properties)) {
+        console.warn('[Groq] Invalid structure - medicinal_properties missing or not array')
+        return null
+      }
+      
+      // Return with exact keys expected by backend mapping
+      return {
+        medicinal_properties: explanation.medicinal_properties || [],
+        diseases_and_applications: explanation.diseases_and_applications || [],
+        phytochemical_compounds: explanation.phytochemical_compounds || [],
+        geographical_distribution: explanation.geographical_distribution || [],
+        taxonomy: explanation.taxonomy || {},
+        notes: explanation.notes || 'Generated by Groq LLM'
+      }
+    } catch (parseError) {
+      console.error('[Groq] Error parsing JSON response:', parseError.message)
+      console.error('[Groq] Raw response was:', content.substring(0, 200))
+      return null
+    }
+  } catch (error) {
+    // Groq failure should not break identification
+    console.error('[Groq] Explanation generation failed:', error.code || error.message)
+    if (error.message) {
+      console.error('[Groq] Error details:', error.message)
+    }
+    return null
+  }
+}
+
+// Identify endpoint
 async function identifyHandler(req, res) {
   try {
     const file = req.file
     const nameInBody = typeof req.body?.name === 'string' ? req.body.name.trim() : ''
-    const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
-    const PLANT_ID_API_KEY = process.env.PLANT_ID_API_KEY || ''
-    let model = null
-    try { if (GEMINI_API_KEY) model = await listGeminiModel(GEMINI_API_KEY) } catch {}
-    let plantName = null
-    if (nameInBody && !file) {
-      plantName = nameInBody
-    } else {
-      const v = validateImage(file)
-      if (!v.ok) return res.status(v.code).json({ error: v.msg })
-      if (GEMINI_API_KEY && model) {
-      plantName = await geminiVisionPlantName(GEMINI_API_KEY, model, file)
-      }
-      let confidence = null
-      if (!plantName && PLANT_ID_API_KEY) {
-        const p = await plantIdFallback(PLANT_ID_API_KEY, file)
-        plantName = p?.scientific || null
-        confidence = p?.confidence || null
-        if (!confidence) confidence = 80
-      }
-      if (!plantName) return res.status(502).json({ error: 'Identification failed' })
-      if (!req.confidence) req.confidence = confidence
+    
+    console.log('[API] Identify request - file:', !!file, 'name:', nameInBody)
+    
+    // Validate input
+    if (!file && !nameInBody) {
+      return res.status(400).json({ error: 'Image or plant name required' })
     }
-    const effConfidence = nameInBody && !file ? 100 : (req.confidence || 80)
-    if (!GEMINI_API_KEY || !model) return res.status(200).json(formatResponse(plantName, { recognition_confidence: `${effConfidence}` }))
-    const details = await geminiTextDetails(GEMINI_API_KEY, model, plantName, effConfidence)
-    return res.json(formatResponse(plantName, details))
-  } catch (e) {
-    return res.status(500).json({ error: String(e) })
+    
+    if (file) {
+      const validation = validateImage(file)
+      if (!validation.ok) {
+        return res.status(validation.code).json({ error: validation.msg })
+      }
+    }
+    
+    // Call CLIP service
+    console.log('[API] Calling CLIP service...')
+    const clipResult = await callClipService(file?.buffer, nameInBody)
+    console.log('[API] CLIP result:', clipResult.top_match)
+    
+    // Format base response for frontend
+    const response = {
+      method: 'CLIP',
+      top_match: clipResult.top_match || { plant: 'Unknown', confidence: 0 },
+      top_3: clipResult.top_3 || []
+    }
+    
+    // Try to enhance with Groq explanation (optional, non-blocking)
+    const plantName = clipResult.top_match?.plant || nameInBody
+    console.log('[API] Plant name for Groq:', plantName)
+    
+    if (plantName) {
+      const explanation = await generatePlantExplanation(plantName)
+      
+      if (explanation) {
+        console.log('[API] Groq explanation received, attaching to response')
+        response.details = {
+          medicinalProperties: explanation.medicinal_properties,
+          diseasesTreated: explanation.diseases_and_applications,
+          phytochemicalCompounds: explanation.phytochemical_compounds,
+          geographicalDistribution: explanation.geographical_distribution,
+          taxonomy: explanation.taxonomy
+        }
+        console.log('[API] Response.details keys:', Object.keys(response.details))
+      } else {
+        console.warn('[API] Groq failed, using fallback data for:', plantName)
+        // Use fallback data when Groq is unavailable
+        const fallbackData = getFallbackPlantData(plantName)
+        response.details = {
+          medicinalProperties: fallbackData.medicinal_properties,
+          diseasesTreated: fallbackData.diseases_and_applications,
+          phytochemicalCompounds: fallbackData.phytochemical_compounds,
+          geographicalDistribution: fallbackData.geographical_distribution,
+          taxonomy: fallbackData.taxonomy
+        }
+        response.notes = fallbackData.notes
+        console.log('[API] Fallback data attached, details keys:', Object.keys(response.details))
+      }
+    }
+    
+    console.log('[API] Final response structure:', {
+      method: response.method,
+      has_top_match: !!response.top_match,
+      has_details: !!response.details,
+      details_keys: response.details ? Object.keys(response.details) : []
+    })
+    
+    res.json(response)
+    
+  } catch (error) {
+    console.error('[API] Identify error:', error.message)
+    res.status(500).json({ error: 'Identification failed: ' + error.message })
   }
 }
 
@@ -150,4 +324,14 @@ app.post('/api/identify-plant', upload.single('image'), identifyHandler)
 app.post('/api/identify', upload.single('image'), identifyHandler)
 
 const port = process.env.PORT ? Number(process.env.PORT) : 4000
-app.listen(port, () => {})
+
+const server = app.listen(port, '0.0.0.0', () => {
+  console.log(`Backend running on http://localhost:${port}`)
+  console.log(`CLIP service expected at ${CLIP_SERVICE_URL}`)
+  console.log(`Groq integration: ${GROQ_API_KEY ? 'Enabled' : 'Disabled (set GROQ_API_KEY to enable)'}`)
+})
+
+server.on('error', (err) => {
+  console.error('Server error:', err.code, err.message)
+  process.exit(1)
+})
