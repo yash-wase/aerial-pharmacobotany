@@ -1,5 +1,5 @@
 import { Leaf } from 'lucide-react';
-import logo from 'figma:asset/567103ff90fdfdabc60c023f8f25787bcecb18a1.png';
+import logo from '../assets/567103ff90fdfdabc60c023f8f25787bcecb18a1.png';
 
 export function Footer() {
   return (
@@ -13,7 +13,7 @@ export function Footer() {
             </div>
             <p className="text-sm text-gray-600">AI-Driven Medicinal Plant Identification</p>
           </div>
-          
+
           <div>
             <h3 className="text-sm text-gray-900 mb-3">Navigation</h3>
             <ul className="space-y-2 text-sm text-gray-600">
@@ -22,16 +22,16 @@ export function Footer() {
               <li>About</li>
             </ul>
           </div>
-          
+
           <div>
             <h3 className="text-sm text-gray-900 mb-3">Disclaimer</h3>
             <p className="text-xs text-gray-500">
-              This research prototype tool is intended for academic research. 
+              This research prototype tool is intended for academic research.
               Not for clinical diagnosis or medical decision-making.
             </p>
           </div>
         </div>
-        
+
         <div className="mt-8 pt-6 border-t border-gray-200 text-xs text-gray-500 text-center">
           © 2025 AEROVISION Aerial Pharmacobotany Research Project
         </div>

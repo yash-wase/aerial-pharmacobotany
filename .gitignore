@@ -5,6 +5,7 @@ backend/node_modules/
 # Environment files
 .env
 backend/.env
+clip_service/.env
 
 # Build output
 build/
@@ -13,3 +14,10 @@ dist/
 # OS / Editor
 .DS_Store
 .vscode/
+
+# Python virtual environments
+.venv/
+clip_service/venv/
+__pycache__/
+*.pyc
+*.pyo

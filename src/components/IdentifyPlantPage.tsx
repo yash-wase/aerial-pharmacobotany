@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Upload, Leaf } from 'lucide-react';
-import logo from 'figma:asset/567103ff90fdfdabc60c023f8f25787bcecb18a1.png';
+import logo from '../assets/567103ff90fdfdabc60c023f8f25787bcecb18a1.png';
 
 interface IdentifyPlantPageProps {
   onNavigate: (page: 'about' | 'identify' | 'dashboard') => void;
@@ -25,7 +25,7 @@ export function IdentifyPlantPage({ onNavigate }: IdentifyPlantPageProps) {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    
+
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       handleFile(e.dataTransfer.files[0]);
     }
@@ -60,7 +60,7 @@ export function IdentifyPlantPage({ onNavigate }: IdentifyPlantPageProps) {
       }
 
       // 2. Call backend API
-      const response = await fetch('http://localhost:4000/api/identify-plant', {
+      const response = await fetch('/api/identify-plant', {
         method: 'POST',
         body: formData
       });
@@ -116,11 +116,10 @@ export function IdentifyPlantPage({ onNavigate }: IdentifyPlantPageProps) {
           <div>
             <label className="block text-sm text-gray-700 mb-2">Plant Image</label>
             <div
-              className={`relative border-2 border-dashed rounded-xl p-12 text-center transition-colors ${
-                dragActive 
-                  ? 'border-emerald-500 bg-emerald-50' 
-                  : 'border-gray-300 bg-gray-50 hover:border-gray-400'
-              }`}
+              className={`relative border-2 border-dashed rounded-xl p-12 text-center transition-colors ${dragActive
+                ? 'border-emerald-500 bg-emerald-50'
+                : 'border-gray-300 bg-gray-50 hover:border-gray-400'
+                }`}
               onDragEnter={handleDrag}
               onDragLeave={handleDrag}
               onDragOver={handleDrag}
@@ -133,12 +132,12 @@ export function IdentifyPlantPage({ onNavigate }: IdentifyPlantPageProps) {
                 onChange={handleChange}
                 accept="image/*"
               />
-              
+
               {uploadedImage ? (
                 <div>
-                  <img 
-                    src={uploadedImage} 
-                    alt="Uploaded plant" 
+                  <img
+                    src={uploadedImage}
+                    alt="Uploaded plant"
                     className="max-h-64 mx-auto rounded-lg mb-4"
                   />
                   <p className="text-sm text-gray-600">Click or drag to replace image</p>
@@ -187,7 +186,7 @@ export function IdentifyPlantPage({ onNavigate }: IdentifyPlantPageProps) {
         {/* Helper Text */}
         <div className="mt-8 text-center text-sm text-gray-500">
           <p>
-            For best results, upload clear images showing leaves, flowers, or distinctive plant features. 
+            For best results, upload clear images showing leaves, flowers, or distinctive plant features.
             Images should be well-lit and in focus.
           </p>
         </div>
